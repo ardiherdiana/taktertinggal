@@ -1,0 +1,58 @@
+name: Server CI
+
+# Berjalan hanya bila ada perubahan di server atau di berkas ini.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/server-ci.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/server-ci.yml"
+
+# Izin minimum: CI hanya perlu membaca kode.
+permissions:
+  contents: read
+
+# Batalkan proses lama bila ada push baru di cabang yang sama.
+concurrency:
+  group: server-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Format, vet, dan tes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Ambil kode
+        uses: actions/checkout@v4
+
+      - name: Pasang Go (versi dari go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Cek format (gofmt)
+        run: |
+          berkas="$(gofmt -l .)"
+          if [ -n "$berkas" ]; then
+            echo "Berkas berikut belum diformat dengan gofmt:"
+            echo "$berkas"
+            exit 1
+          fi
+
+      - name: Analisis statis (go vet)
+        run: go vet ./...
+
+      - name: Tes (dengan deteksi race)
+        run: go test ./... -race -count=1
+
+      - name: Build
+        run: go build ./...

@@ -1,0 +1,47 @@
+name: Client CI
+
+# Berjalan hanya bila ada perubahan di client atau di berkas ini.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "client/**"
+      - ".github/workflows/client-ci.yml"
+  pull_request:
+    paths:
+      - "client/**"
+      - ".github/workflows/client-ci.yml"
+
+# Izin minimum: CI hanya perlu membaca kode.
+permissions:
+  contents: read
+
+# Batalkan proses lama bila ada push baru di cabang yang sama.
+concurrency:
+  group: client-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Pasang dependensi dan build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - name: Ambil kode
+        uses: actions/checkout@v4
+
+      - name: Pasang Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Pasang dependensi (npm ci)
+        run: npm ci
+
+      - name: Build
+        run: npm run build
