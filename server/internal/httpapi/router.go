@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -12,7 +13,12 @@ import (
 	"taktertinggal/server/internal/config"
 )
 
-func NewRouter(cfg config.Config) http.Handler {
+// Pinger dipenuhi oleh *pgxpool.Pool. Nil berarti server berjalan tanpa database.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+func NewRouter(cfg config.Config, db Pinger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
@@ -21,18 +27,36 @@ func NewRouter(cfg config.Config) http.Handler {
 	r.Use(middleware.Timeout(30 * time.Second))
 
 	r.Route("/api", func(r chi.Router) {
-		r.Get("/health", health(cfg))
+		r.Get("/health", health(cfg, db))
 	})
 
 	return r
 }
 
-func health(cfg config.Config) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{
-			"status": "ok",
-			"env":    cfg.Env,
-		})
+// health melaporkan status server dan database. Bila database dipakai tetapi
+// tidak bisa dihubungi, statusnya "degraded" dengan kode 503.
+func health(cfg config.Config, db Pinger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body := map[string]string{
+			"status":   "ok",
+			"env":      cfg.Env,
+			"database": "disabled",
+		}
+		code := http.StatusOK
+
+		if db != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if err := db.Ping(ctx); err != nil {
+				body["status"] = "degraded"
+				body["database"] = "unreachable"
+				code = http.StatusServiceUnavailable
+			} else {
+				body["database"] = "ok"
+			}
+		}
+
+		writeJSON(w, code, body)
 	}
 }
 
