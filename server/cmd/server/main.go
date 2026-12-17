@@ -26,14 +26,17 @@ func main() {
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		pool, err := db.ConnectRetry(ctx, cfg.DatabaseURL, 30*time.Second, logger)
+		if err == nil {
+			err = db.Migrate(ctx, pool, logger)
+		}
 		cancel()
 		if err != nil {
-			logger.Error("database tidak bisa dihubungi", "err", err)
+			logger.Error("database gagal disiapkan", "err", err)
 			os.Exit(1)
 		}
 		defer pool.Close()
 		dbPinger = pool
-		logger.Info("database siap")
+		logger.Info("database siap, migrasi terbaru sudah diterapkan")
 	} else {
 		logger.Warn("DATABASE_URL kosong, server berjalan tanpa database")
 	}
