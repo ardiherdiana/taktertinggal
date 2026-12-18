@@ -44,7 +44,8 @@ taktertinggal/
 ├── server/         REST API Go + chi
 │   ├── cmd/server/     titik masuk server
 │   ├── cmd/seed/       pengisi data demo Kampung Melayu
-│   └── internal/       config, db (koneksi + migrasi), seed, httpapi, password
+│   └── internal/       config, db (koneksi + migrasi), seed, httpapi, password,
+│                       bmkg (klien API), forecast (cache + penjadwal BMKG)
 ├── client/         aplikasi warga, RT, relawan, dan admin (React + Vite)
 ├── docs/           rencana proyek dan jadwal
 ├── .github/        CI dan panduan kontribusi
@@ -112,6 +113,42 @@ Semua akun demo memakai kata sandi **`demo1234`** (khusus demo, jangan dipakai u
 | Warga rentan | Bu Wati, Mbah Sutinah, Pak Darto, Mbah Karto, Bu Ningsih (Demo) | +6280000000011 s.d. +6280000000015 |
 | Keluarga | Dewi, anak Mbah Sutinah (Demo) | +6280000000020 |
 
+### Prakiraan BMKG
+
+Server menarik prakiraan cuaca BMKG untuk setiap kelurahan di tabel `regions` (yang punya kode `adm4`): sekali saat start, lalu berkala. Hasilnya disimpan per slot 3 jam di tabel `forecast_slots`, dan status pengambilan (waktu sukses terakhir, galat terakhir) di `forecast_fetch_status`. Respons mentah diarsipkan di `bmkg_forecasts`.
+
+- Bila BMKG gagal atau lambat, data lama tetap dipakai dan API menandainya `stale` beserta waktu sukses terakhir. Putaran berikutnya dimajukan menjadi 15 menit setelah gagal.
+- Antar-kelurahan diberi jeda 2 detik supaya jauh di bawah batas laju BMKG. Klien memakai timeout 20 detik dan User-Agent generik.
+- Slot lampau disimpan 7 hari, arsip respons mentah 30 hari.
+- Penjadwal hanya jalan bila `DATABASE_URL` terisi, dan berhenti rapi saat server dimatikan.
+
+| Variabel | Bawaan | Keterangan |
+|---|---|---|
+| `BMKG_FETCH_INTERVAL` | `3h` | Jarak antar-penarikan (format durasi Go: `3h`, `30m`). Minimal `10m`. Isi `0` untuk mematikan penjadwal, misalnya saat bekerja tanpa internet. |
+| `BMKG_BASE_URL` | `https://api.bmkg.go.id/publik/prakiraan-cuaca` | Endpoint prakiraan. Bisa diarahkan ke server tiruan saat pengembangan. |
+
+Baca hasilnya lewat `GET /api/regions/{id}/forecast`. `id` adalah id wilayah (kelurahan, RW, atau RT; RW dan RT memakai prakiraan kelurahan induknya). Contoh respons (dipangkas):
+
+```json
+{
+  "region": {"id": 3, "kind": "rt", "name": "RT 001"},
+  "kelurahan": {"id": 1, "kind": "kelurahan", "name": "Kampung Melayu", "adm4": "31.75.03.1001"},
+  "source": "BMKG",
+  "status": "fresh",
+  "fetched_at": "2026-12-18T01:00:57Z",
+  "last_attempt_at": "2026-12-18T01:00:57Z",
+  "analysis_at": "2026-12-17T12:00:00Z",
+  "next_24h": {"from": "2026-12-18T01:00:00Z", "to": "2026-12-19T01:00:00Z", "total_rainfall_mm": 0,
+               "slots": 8, "slots_with_rainfall": 0, "rainy_slots": 1, "thunderstorm": false, "complete": false},
+  "slots": [
+    {"time": "2026-12-18T04:00:00Z", "rainfall_mm": null, "weather_code": 61, "weather_desc": "Hujan Ringan",
+     "weather_desc_en": "Light Rain", "temperature_c": 28, "humidity_pct": 83, "wind_speed_kmh": 3.6, "wind_from": "NW"}
+  ]
+}
+```
+
+`status` bernilai `fresh`, `stale` (pengambilan terakhir gagal atau data lebih tua dari 6 jam), atau `empty` (belum pernah berhasil). Semua waktu dalam UTC; tampilan mengubahnya ke WIB. `rainfall_mm` bernilai `null` bila BMKG tidak mengirim curah hujan (`tp`): per 18 Des 2026 respons BMKG untuk Kampung Melayu tidak memuat field itu, jadi `complete` bernilai `false`.
+
 ### Server dan client
 
 ```bash
@@ -136,13 +173,13 @@ go vet ./...
 go test ./...
 ```
 
-Tes integrasi database (migrasi up/down/up, constraint, dan seed) hanya berjalan bila `TEST_DATABASE_URL` diisi, misalnya `postgres://taktertinggal@localhost:5434/taktertinggal_test?sslmode=disable`. Tiap paket tes membuat database sementara sendiri lalu menghapusnya, jadi penggunanya harus boleh `CREATE DATABASE`.
+Tes integrasi database (migrasi up/down/up, constraint, seed, dan cache prakiraan) hanya berjalan bila `TEST_DATABASE_URL` diisi, misalnya `postgres://taktertinggal@localhost:5434/taktertinggal_test?sslmode=disable`. Tiap paket tes membuat database sementara sendiri lalu menghapusnya, jadi penggunanya harus boleh `CREATE DATABASE`. Tes tidak pernah memanggil BMKG sungguhan: klien diuji dengan server `httptest` dan respons asli yang disimpan di `server/internal/bmkg/testdata`.
 
 CI menjalankan pemeriksaan yang sama (ditambah `-race`) dengan service PostGIS pada setiap push yang menyentuh `server/`, dan build client pada setiap push yang menyentuh `client/`.
 
 ## Status
 
-Hari 2 dari 16: skema database (PostgreSQL + PostGIS) dengan migrasi up/down, data demo Kampung Melayu, dan tes integrasinya di CI. Berikutnya hari 3: pengambil data prakiraan BMKG. Rinciannya di [docs/plan.md](docs/plan.md), bagian Jadwal.
+Hari 3 dari 16: pengambil prakiraan BMKG dengan cache di database, penjadwal tiap 3 jam, dan endpoint `GET /api/regions/{id}/forecast`. Sebelumnya (hari 2): skema database, data demo Kampung Melayu, dan tes integrasinya di CI. Berikutnya hari 4: mesin aturan level siaga. Rinciannya di [docs/plan.md](docs/plan.md), bagian Jadwal.
 
 ## Sumber data
 
