@@ -34,7 +34,10 @@ func main() {
 }
 
 func run(logger *slog.Logger, reset bool) error {
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
 	if cfg.DatabaseURL == "" {
 		return errors.New("DATABASE_URL belum diisi")
 	}

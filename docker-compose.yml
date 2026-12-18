@@ -24,6 +24,7 @@ services:
       APP_ENV: ${APP_ENV}
       PORT: "8080"
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
+      BMKG_FETCH_INTERVAL: ${BMKG_FETCH_INTERVAL:-3h}
     depends_on:
       db:
         condition: service_healthy

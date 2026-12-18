@@ -18,7 +18,14 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-func NewRouter(cfg config.Config, db Pinger) http.Handler {
+// Deps adalah dependensi handler. Field nil berarti fiturnya tidak aktif
+// (misalnya server berjalan tanpa database).
+type Deps struct {
+	DB        Pinger
+	Forecasts ForecastReader
+}
+
+func NewRouter(cfg config.Config, deps Deps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
@@ -27,7 +34,8 @@ func NewRouter(cfg config.Config, db Pinger) http.Handler {
 	r.Use(middleware.Timeout(30 * time.Second))
 
 	r.Route("/api", func(r chi.Router) {
-		r.Get("/health", health(cfg, db))
+		r.Get("/health", health(cfg, deps.DB))
+		r.Get("/regions/{id}/forecast", regionForecast(deps.Forecasts, time.Now))
 	})
 
 	return r
@@ -58,6 +66,17 @@ func health(cfg config.Config, db Pinger) http.HandlerFunc {
 
 		writeJSON(w, code, body)
 	}
+}
+
+// errorBody adalah bentuk galat API: kode berbahasa Inggris untuk program,
+// pesan berbahasa Indonesia untuk manusia.
+type errorBody struct {
+	Error   string `json:"error"`
+	Message string `json:"message"`
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, errorBody{Error: code, Message: message})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

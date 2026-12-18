@@ -153,6 +153,7 @@ func Exists(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 func Reset(ctx context.Context, pool *pgxpool.Pool) error {
 	_, err := pool.Exec(ctx, `TRUNCATE
 		vulnerable_access_logs, safety_reports, go_bag_items, alert_levels,
+		forecast_slots, forecast_fetch_status,
 		bmkg_forecasts, vulnerable_profiles, family_links, users, households,
 		assembly_points, regions
 		RESTART IDENTITY`)

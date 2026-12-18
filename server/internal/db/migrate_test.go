@@ -15,6 +15,7 @@ import (
 
 var appTables = []string{
 	"alert_levels", "assembly_points", "bmkg_forecasts", "family_links",
+	"forecast_fetch_status", "forecast_slots",
 	"go_bag_items", "households", "regions", "safety_reports", "users",
 	"vulnerable_access_logs", "vulnerable_profiles",
 }

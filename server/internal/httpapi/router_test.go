@@ -30,7 +30,7 @@ func TestHealth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			router := NewRouter(config.Config{Env: "test"}, tt.db)
+			router := NewRouter(config.Config{Env: "test"}, Deps{DB: tt.db})
 
 			req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 			rec := httptest.NewRecorder()
