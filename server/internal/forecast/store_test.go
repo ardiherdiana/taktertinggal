@@ -219,6 +219,23 @@ func TestSaveSuccessUpsertAndRainfall(t *testing.T) {
 		t.Errorf("jumlah slot = %d, ingin 4 (3 slot lampau + 1 slot baru)", n)
 	}
 
+	// BMKG menggeser jam slot satu jam lebih awal: slot lama yang periodenya
+	// bertumpuk dengan slot pertama respons baru ikut dihapus, slot lampau
+	// sebelum itu tetap ada.
+	shifted := bmkg.Forecast{Adm4: target.Adm4, Slots: []bmkg.Slot{
+		{Time: first.Add(4*SlotDuration - time.Hour), WeatherCode: 3, WeatherDesc: "Berawan"},
+		{Time: first.Add(5*SlotDuration - time.Hour), WeatherCode: 3, WeatherDesc: "Berawan"},
+	}}
+	if _, err := store.SaveSuccess(ctx, target, []byte(`{}`), shifted, t2.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM forecast_slots WHERE region_id = $1`, kel); n != 5 {
+		t.Errorf("jumlah slot setelah pergeseran jam = %d, ingin 5 (3 lampau + 2 baru)", n)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM forecast_slots WHERE region_id = $1 AND valid_at = $2`, kel, first.Add(3*SlotDuration)); n != 0 {
+		t.Error("slot lama yang bertumpuk dengan slot baru masih ada")
+	}
+
 	// Pemangkasan menghapus slot dan arsip yang sudah lewat masa simpan.
 	if err := store.Prune(ctx, t2.Add(40*24*time.Hour)); err != nil {
 		t.Fatal(err)

@@ -102,7 +102,10 @@ func (s *Store) Targets(ctx context.Context) ([]Target, error) {
 // SaveSuccess menyimpan hasil pengambilan dalam satu transaksi: arsip
 // respons mentah, upsert slot, dan status sukses. Slot ke depan yang tidak
 // ada lagi di respons baru dihapus supaya jumlah 24 jam tidak tercampur
-// dengan prakiraan lama.
+// dengan prakiraan lama. Termasuk slot lama yang periodenya bertumpuk dengan
+// slot pertama respons baru: BMKG pernah menggeser jam slot (01, 04, ...
+// UTC pada 18 Des 2026 menjadi 00, 03, ... UTC pada 20 Des 2026), dan tanpa
+// ini satu jendela 24 jam bisa berisi 9 slot.
 func (s *Store) SaveSuccess(ctx context.Context, t Target, raw []byte, fc bmkg.Forecast, fetchedAt time.Time) (int64, error) {
 	if len(fc.Slots) == 0 {
 		return 0, bmkg.ErrNoSlots
@@ -161,8 +164,8 @@ func (s *Store) SaveSuccess(ctx context.Context, t Target, raw []byte, fc bmkg.F
 	}
 	batch.Queue(`
 		DELETE FROM forecast_slots
-		WHERE region_id = $1 AND valid_at >= $2 AND valid_at <> ALL ($3)`,
-		t.RegionID, earliest, times)
+		WHERE region_id = $1 AND valid_at > $2 AND valid_at <> ALL ($3)`,
+		t.RegionID, earliest.Add(-SlotDuration), times)
 	batch.Queue(`
 		INSERT INTO forecast_fetch_status (
 			region_id, last_attempt_at, last_success_at, last_error, consecutive_failures, last_forecast_id)
@@ -269,6 +272,13 @@ func (s *Store) slots(ctx context.Context, kelurahanID int64, from, to time.Time
 // RegionForecast membaca prakiraan dari cache untuk wilayah regionID: slot
 // yang sedang berjalan (mulai now dikurangi 3 jam) sampai slot terakhir.
 func (s *Store) RegionForecast(ctx context.Context, regionID int64, now time.Time) (RegionForecast, error) {
+	return s.RegionForecastSince(ctx, regionID, now.Add(-SlotDuration))
+}
+
+// RegionForecastSince sama dengan RegionForecast, tetapi slot dibaca mulai
+// since. Mesin aturan level memakainya untuk ikut membaca slot lampau
+// (aturan hujan lebat dua hari berturut-turut).
+func (s *Store) RegionForecastSince(ctx context.Context, regionID int64, since time.Time) (RegionForecast, error) {
 	reg, kel, err := s.kelurahanOf(ctx, regionID)
 	if err != nil {
 		return RegionForecast{}, err
@@ -291,7 +301,7 @@ func (s *Store) RegionForecast(ctx context.Context, regionID int64, now time.Tim
 	out.AnalysisAt = utcPtr(analysisAt)
 
 	// Batas atas jauh di depan: BMKG hanya memberi sekitar 3 hari.
-	out.Slots, err = s.slots(ctx, kel.ID, now.Add(-SlotDuration), now.Add(14*24*time.Hour))
+	out.Slots, err = s.slots(ctx, kel.ID, since, since.Add(14*24*time.Hour))
 	if err != nil {
 		return RegionForecast{}, err
 	}

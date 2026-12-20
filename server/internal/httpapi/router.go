@@ -23,6 +23,7 @@ type Pinger interface {
 type Deps struct {
 	DB        Pinger
 	Forecasts ForecastReader
+	Alerts    AlertReader
 }
 
 func NewRouter(cfg config.Config, deps Deps) http.Handler {
@@ -36,6 +37,7 @@ func NewRouter(cfg config.Config, deps Deps) http.Handler {
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/health", health(cfg, deps.DB))
 		r.Get("/regions/{id}/forecast", regionForecast(deps.Forecasts, time.Now))
+		r.Get("/regions/{id}/alert", regionAlert(deps.Alerts, time.Now))
 	})
 
 	return r
