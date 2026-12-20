@@ -19,6 +19,7 @@ import (
 	"taktertinggal/server/internal/db"
 	"taktertinggal/server/internal/forecast"
 	"taktertinggal/server/internal/httpapi"
+	"taktertinggal/server/internal/pickup"
 )
 
 func main() {
@@ -54,11 +55,13 @@ func main() {
 		logger.Info("database siap, migrasi terbaru sudah diterapkan")
 
 		store := forecast.NewStore(pool)
+		alerts := alert.NewStore(pool, store)
 		deps = httpapi.Deps{
 			DB:        pool,
 			Forecasts: store,
-			Alerts:    alert.NewStore(pool, store),
+			Alerts:    alerts,
 			Auth:      auth.NewService(pool),
+			Pickups:   pickup.NewService(pool, pickup.AlertLevel(alerts)),
 		}
 
 		if cfg.BMKGFetchInterval > 0 {

@@ -26,6 +26,7 @@ type Deps struct {
 	Forecasts ForecastReader
 	Alerts    AlertReader
 	Auth      Authenticator
+	Pickups   PickupService
 }
 
 func NewRouter(cfg config.Config, deps Deps) http.Handler {
@@ -50,6 +51,24 @@ func NewRouter(cfg config.Config, deps Deps) http.Handler {
 			r.Post("/auth/logout", logout(deps.Auth))
 			r.Get("/me", me)
 			r.With(requireRole(auth.RoleAdmin, auth.RoleRTHead)).Post("/users", createUser(deps.Auth))
+
+			// Jemput: daftar prioritas per RT dan status warga. Aturan akses
+			// per peran dan level ada di paket pickup.
+			if p := deps.Pickups; p != nil {
+				r.With(requireRole(auth.RoleVolunteer, auth.RoleRTHead, auth.RoleAdmin)).
+					Get("/regions/{id}/pickups", pickupList(p))
+				r.Get("/residents/{id}/status", residentStatus(p))
+				r.Post("/residents/{id}/status", reportStatus(p))
+				r.Group(func(r chi.Router) {
+					r.Use(requireRole(auth.RoleVolunteer, auth.RoleRTHead))
+					r.Post("/residents/{id}/pickup/claim", pickupAction(p.Claim))
+					r.Post("/residents/{id}/pickup/complete", pickupAction(p.Complete))
+					r.Post("/residents/{id}/pickup/release", pickupAction(p.Release))
+				})
+			} else {
+				r.Get("/regions/{id}/pickups", pickupDisabled)
+				r.HandleFunc("/residents/*", pickupDisabled)
+			}
 		})
 	})
 
