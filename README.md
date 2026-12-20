@@ -45,7 +45,8 @@ taktertinggal/
 │   ├── cmd/server/     titik masuk server
 │   ├── cmd/seed/       pengisi data demo Kampung Melayu
 │   └── internal/       config, db (koneksi + migrasi), seed, httpapi, password,
-│                       bmkg (klien API), forecast (cache + penjadwal BMKG)
+│                       bmkg (klien API), forecast (cache + penjadwal BMKG),
+│                       alert (mesin aturan level siaga dan tugas keluarga)
 ├── client/         aplikasi warga, RT, relawan, dan admin (React + Vite)
 ├── docs/           rencana proyek dan jadwal
 ├── .github/        CI dan panduan kontribusi
@@ -138,16 +139,67 @@ Baca hasilnya lewat `GET /api/regions/{id}/forecast`. `id` adalah id wilayah (ke
   "fetched_at": "2026-12-18T01:00:57Z",
   "last_attempt_at": "2026-12-18T01:00:57Z",
   "analysis_at": "2026-12-17T12:00:00Z",
-  "next_24h": {"from": "2026-12-18T01:00:00Z", "to": "2026-12-19T01:00:00Z", "total_rainfall_mm": 0,
+  "next_24h": {"from": "2026-12-18T01:00:00Z", "to": "2026-12-19T01:00:00Z",
+               "rainfall_mm": 1, "rain_estimated": true, "estimated_slots": 8, "total_rainfall_mm": 0,
                "slots": 8, "slots_with_rainfall": 0, "rainy_slots": 1, "thunderstorm": false, "complete": false},
   "slots": [
-    {"time": "2026-12-18T04:00:00Z", "rainfall_mm": null, "weather_code": 61, "weather_desc": "Hujan Ringan",
-     "weather_desc_en": "Light Rain", "temperature_c": 28, "humidity_pct": 83, "wind_speed_kmh": 3.6, "wind_from": "NW"}
+    {"time": "2026-12-18T04:00:00Z", "rainfall_mm": null, "rainfall_estimate_mm": 1, "weather_code": 61,
+     "weather_desc": "Hujan Ringan", "weather_desc_en": "Light Rain", "temperature_c": 28, "humidity_pct": 83,
+     "wind_speed_kmh": 3.6, "wind_from": "NW"}
   ]
 }
 ```
 
-`status` bernilai `fresh`, `stale` (pengambilan terakhir gagal atau data lebih tua dari 6 jam), atau `empty` (belum pernah berhasil). Semua waktu dalam UTC; tampilan mengubahnya ke WIB. `rainfall_mm` bernilai `null` bila BMKG tidak mengirim curah hujan (`tp`): per 18 Des 2026 respons BMKG untuk Kampung Melayu tidak memuat field itu, jadi `complete` bernilai `false`.
+`status` bernilai `fresh`, `stale` (pengambilan terakhir gagal atau data lebih tua dari 6 jam), atau `empty` (belum pernah berhasil). Semua waktu dalam UTC; tampilan mengubahnya ke WIB. `rainfall_mm` per slot bernilai `null` bila BMKG tidak mengirim curah hujan (`tp`). Per 18 Des 2026 respons BMKG tidak memuat field itu (dokumentasi resmi BMKG per 21 Des 2026 juga tidak lagi mencantumkannya), jadi `complete` bernilai `false` dan curah hujan diperkirakan dari kode cuaca: `rainfall_estimate_mm` per slot, lalu `next_24h.rainfall_mm` (tp bila ada, ditambah perkiraan) dengan `rain_estimated: true`. `total_rainfall_mm` tetap hanya menjumlahkan tp.
+
+### Level siaga dan tugas keluarga
+
+Paket `server/internal/alert` menghitung level dengan aturan tetap (bukan AI) dari [docs/plan.md](docs/plan.md) bagian C. Ambangnya rancangan tim, bukan peringatan resmi BMKG.
+
+1. **Matriks** curah hujan 24 jam × tingkat rawan wilayah (`regions.risk_level`). Batas 20, 50, dan 100 mm ikut pita di atasnya; 150 mm masih "100–150" karena pita teratas tertulis "di atas 150 mm".
+2. **Hujan petir** (kode 95, 96, 97, 99) membuat level paling rendah Waspada. Kode 17 (petir tanpa hujan) tidak dihitung.
+3. **Tanah jenuh**: hujan 50 mm ke atas dua hari berturut-turut di wilayah `landslide_zone` menaikkan level satu tingkat. Hujan "hari sebelumnya" diambil dari slot lampau yang tersimpan di cache.
+4. **Kenaikan manual** RT/BPBD atau mode simulasi (baris `alert_levels` dengan `source` `manual`/`simulation`) berlaku 24 jam untuk wilayah itu dan wilayah di bawahnya. Hanya bisa menaikkan, tidak pernah menurunkan hasil hitungan.
+
+Perkiraan curah hujan bila `tp` kosong, per slot 3 jam:
+
+| Kode BMKG | Cuaca | Perkiraan per slot | Sehari penuh (8 slot) |
+|---|---|---|---|
+| 0–45 (termasuk 17 petir tanpa hujan) | Cerah sampai kabut | 0 mm | 0 mm |
+| 60, 61 | Hujan ringan | 1 mm | 8 mm (ringan, 5–20) |
+| 63 | Hujan sedang | 5 mm | 40 mm (sedang, 20–50) |
+| 65 | Hujan lebat | 10 mm | 80 mm (lebat, 50–100) |
+| 95, 96, 97, 99 | Hujan petir | 10 mm | 80 mm |
+| kode lain ≥ 60 | dibaca dari deskripsi, bawaan ringan | 1–10 mm | |
+
+Dasarnya kategori intensitas BMKG di Surat Edaran Deputi Bidang Meteorologi SE.3/DM/XII/2024 (ringan 1–5 mm/jam, sedang 5–10, lebat 10–20). Hujan dalam satu slot jarang turun penuh 3 jam, jadi tiap slot dihitung satu jam hujan pada batas bawah intensitasnya; hasilnya, sehari penuh dengan kode yang sama jatuh di kategori harian BMKG yang sama. Hujan petir tidak punya ambang mm di surat edaran itu dan disamakan dengan hujan lebat karena biasanya deras dalam waktu singkat. Tabel kode cuaca: [bmkg.go.id/data/prakiraan-cuaca](https://www.bmkg.go.id/data/prakiraan-cuaca).
+
+Baca hasilnya lewat `GET /api/regions/{id}/alert` (RT dan RW memakai tingkat rawannya sendiri dengan prakiraan kelurahan induknya). Contoh (dipangkas):
+
+```json
+{
+  "region": {"id": 3, "kind": "rt", "name": "RT 001"},
+  "risk_level": "high",
+  "landslide_zone": true,
+  "level": "waspada",
+  "level_label": "Waspada",
+  "computed_level": "waspada",
+  "manual": null,
+  "reasons": [
+    {"code": "rainfall_matrix", "message": "Hujan 24 jam 22 mm (hujan sedang, sebagian atau seluruhnya perkiraan dari kode cuaca BMKG) di wilayah rawan tinggi: Waspada."},
+    {"code": "thunderstorm", "message": "Ada prakiraan hujan petir, jadi level paling rendah Waspada."}
+  ],
+  "tasks": [{"key": "waspada_charge_devices", "text": "Isi daya HP dan powerbank"}],
+  "next_24h": {"from": "2026-12-20T18:00:00Z", "rainfall_mm": 22, "rain_estimated": true, "thunderstorm": true,
+               "previous_rainfall_mm": 3, "level": "waspada", "computed_level": "waspada", "matrix_level": "waspada"},
+  "days": [{"date": "2026-12-21", "rainfall_mm": 22, "level": "waspada"}],
+  "forecast_status": "fresh",
+  "source": "BMKG",
+  "disclaimer": "Level ini hasil aturan TakTertinggal dari prakiraan BMKG, bukan peringatan resmi. Ikuti arahan resmi BMKG dan BPBD."
+}
+```
+
+`level` adalah level yang berlaku (sudah termasuk kenaikan manual), `computed_level` hasil aturan saja. `days` berisi perkiraan level per hari WIB tanpa kenaikan manual. Kode alasan: `rainfall_matrix`, `no_forecast`, `thunderstorm`, `landslide_saturation`, `manual_raise`. Key tugas stabil (misalnya `siaga_go_bag_by_door`) supaya status centang di HP tetap cocok.
 
 ### Server dan client
 
@@ -173,13 +225,13 @@ go vet ./...
 go test ./...
 ```
 
-Tes integrasi database (migrasi up/down/up, constraint, seed, dan cache prakiraan) hanya berjalan bila `TEST_DATABASE_URL` diisi, misalnya `postgres://taktertinggal@localhost:5434/taktertinggal_test?sslmode=disable`. Tiap paket tes membuat database sementara sendiri lalu menghapusnya, jadi penggunanya harus boleh `CREATE DATABASE`. Tes tidak pernah memanggil BMKG sungguhan: klien diuji dengan server `httptest` dan respons asli yang disimpan di `server/internal/bmkg/testdata`.
+Tes integrasi database (migrasi up/down/up, constraint, seed, cache prakiraan, dan level manual) hanya berjalan bila `TEST_DATABASE_URL` diisi, misalnya `postgres://taktertinggal@localhost:5434/taktertinggal_test?sslmode=disable`. Tiap paket tes membuat database sementara sendiri lalu menghapusnya, jadi penggunanya harus boleh `CREATE DATABASE`. Tes tidak pernah memanggil BMKG sungguhan: klien diuji dengan server `httptest` dan respons asli yang disimpan di `server/internal/bmkg/testdata`.
 
 CI menjalankan pemeriksaan yang sama (ditambah `-race`) dengan service PostGIS pada setiap push yang menyentuh `server/`, dan build client pada setiap push yang menyentuh `client/`.
 
 ## Status
 
-Hari 3 dari 16: pengambil prakiraan BMKG dengan cache di database, penjadwal tiap 3 jam, dan endpoint `GET /api/regions/{id}/forecast`. Sebelumnya (hari 2): skema database, data demo Kampung Melayu, dan tes integrasinya di CI. Berikutnya hari 4: mesin aturan level siaga. Rinciannya di [docs/plan.md](docs/plan.md), bagian Jadwal.
+Hari 4 dari 16: mesin aturan level siaga (matriks hujan × rawan, hujan petir, tanah jenuh, kenaikan manual), perkiraan curah hujan dari kode cuaca BMKG, tugas keluarga per level, dan endpoint `GET /api/regions/{id}/alert`. Sebelumnya: pengambil prakiraan BMKG (hari 3) serta skema database dan data demo (hari 2). Berikutnya hari 5: akun dan hak akses per peran. Rinciannya di [docs/plan.md](docs/plan.md), bagian Jadwal.
 
 ## Sumber data
 

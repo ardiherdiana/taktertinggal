@@ -41,9 +41,11 @@ Level dihitung dari curah hujan 24 jam (BMKG) dan tingkat rawan wilayah. Aturan 
 | 100–150 mm | Waspada | Siaga | Awas |
 | > 150 mm | Siaga | Awas | Awas |
 
+Curah hujan 24 jam memakai field `tp` BMKG. Sejak 18 Des 2026 BMKG tidak mengirim field itu, jadi slot tanpa `tp` diberi perkiraan dari kode cuaca (ringan 1 mm, sedang 5 mm, lebat 10 mm, hujan petir 10 mm per slot 3 jam) dan hasilnya ditandai sebagai perkiraan. Rinciannya di README, bagian Level siaga.
+
 Aturan tambahan:
 
-- Hujan petir (kode cuaca 95/97) membuat level minimal Waspada.
+- Hujan petir (kode cuaca 95, 96, 97, 99) membuat level minimal Waspada.
 - Dua hari hujan lebat berturut-turut di zona longsor menaikkan level satu tingkat.
 - RT atau BPBD boleh menaikkan level secara manual, tetapi tidak boleh menurunkannya di bawah hasil hitungan.
 
