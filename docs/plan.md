@@ -49,7 +49,7 @@ Aturan tambahan:
 - Dua hari hujan lebat berturut-turut di zona longsor menaikkan level satu tingkat.
 - RT atau BPBD boleh menaikkan level secara manual, tetapi tidak boleh menurunkannya di bawah hasil hitungan.
 
-Skor prioritas jemput: butuh bantuan +5, tidak bisa berjalan sendiri +3, tinggal sendiri +2, rumah satu lantai di zona rawan +2, hamil atau punya bayi +1.
+Skor prioritas jemput: butuh bantuan +5, tidak bisa berjalan sendiri +3, tinggal sendiri +2, rumah satu lantai di zona rawan (RT rawan sedang/tinggi atau zona longsor) +2, hamil atau punya bayi +1. Warga yang menekan "Butuh bantuan" selalu diurutkan di atas warga yang belum merespons; rinciannya di README, bagian Jemput.
 
 Privasi: identitas warga rentan hanya terlihat oleh relawan saat level Siaga atau Awas, dan setiap akses dicatat di log.
 

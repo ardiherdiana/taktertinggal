@@ -231,7 +231,78 @@ Kode galat akun: `invalid_phone`, `invalid_password`, `invalid_name`, `invalid_r
 
 Prakiraan dan level siaga (`/api/regions/{id}/forecast` dan `/alert`) tetap terbuka karena isinya data publik BMKG dan dipakai di halaman depan. Data pribadi selalu lewat endpoint yang wajib masuk.
 
-Aturan identitas warga rentan (`auth.CanViewVulnerableIdentity`, dipakai API Jemput mulai hari 6): ketua RT boleh melihat warga rentan di RT-nya kapan saja untuk verifikasi, relawan hanya di RT tugasnya saat level Siaga atau Awas, keluarga hanya bila tautannya sudah disetujui warga, dan admin kelurahan hanya melihat jumlah. Setiap akses selain membuka data sendiri wajib dicatat di `vulnerable_access_logs`.
+Aturan identitas warga rentan (`auth.CanViewVulnerableIdentity`, dipakai API Jemput): ketua RT boleh melihat warga rentan di RT-nya kapan saja untuk verifikasi, relawan hanya di RT tugasnya saat level Siaga atau Awas, keluarga hanya bila tautannya sudah disetujui warga, dan admin kelurahan hanya melihat jumlah. Setiap akses selain membuka data sendiri wajib dicatat di `vulnerable_access_logs`.
+
+### Jemput: daftar prioritas dan status warga
+
+Paket `server/internal/pickup`. Semua endpoint wajib masuk.
+
+| Endpoint | Siapa | Keterangan |
+|---|---|---|
+| `GET /api/regions/{id}/pickups` | relawan, ketua RT, admin | Daftar jemput satu RT, urut prioritas. Admin boleh meminta kelurahan, RW, atau RT dan hanya mendapat jumlah per RT |
+| `GET /api/residents/{id}/status` | lihat aturan akses | Status, skor, dan identitas satu warga (untuk warga sendiri, keluarga, ketua RT, relawan) |
+| `POST /api/residents/{id}/status` | warga sendiri, serumah, keluarga disetujui, ketua RT-nya | Tombol "Saya aman" / "Butuh bantuan": `{"status": "safe" \| "need_help", "note": "opsional, maks. 300 karakter"}` |
+| `POST /api/residents/{id}/pickup/claim` | relawan RT itu (Siaga/Awas), ketua RT-nya | "Saya yang jemput": status menjadi `being_picked_up` |
+| `POST /api/residents/{id}/pickup/complete` | relawan yang mengklaim, ketua RT-nya | Sudah dijemput (`picked_up`) |
+| `POST /api/residents/{id}/pickup/release` | relawan yang mengklaim, ketua RT-nya | "Serahkan ke relawan lain": kembali `need_help`, atau `no_response` bila klaim dibuat tanpa permintaan |
+
+**Siapa masuk daftar.** Warga rentan terdaftar di RT itu (punya profil dengan persetujuan tercatat), ditambah warga lain selama permintaan "Butuh bantuan"-nya masih terbuka.
+
+**Skor prioritas** (aturan tetap dari [docs/plan.md](docs/plan.md) bagian C, bukan AI). Setiap entri membawa `score` dan `score_breakdown`, dan respons daftar membawa `score_rules` supaya relawan bisa membaca alasannya.
+
+| Faktor | Poin | Sumber data |
+|---|---|---|
+| Butuh bantuan | +5 | Permintaan terbuka (`need_help` atau `being_picked_up`) |
+| Tidak bisa berjalan sendiri | +3 | `vulnerable_profiles.can_walk_alone = false` |
+| Tinggal sendiri | +2 | `lives_alone` |
+| Rumah 1 lantai di zona rawan | +2 | `single_storey_house` dan RT-nya rawan sedang/tinggi atau zona longsor |
+| Hamil atau punya bayi | +1 | `pregnant_or_infant` |
+
+Kategori kerentanan (lansia, difabel, dan seterusnya) tidak diberi poin sendiri karena yang dinilai kebutuhannya saat evakuasi; dengan begitu satu kondisi tidak dihitung dua kali. Skor tertinggi 13.
+
+**Urutan:** (1) butuh bantuan, (2) belum merespons, (3) sedang dijemput, (4) sudah aman, (5) sudah dijemput. Warga yang menekan "Butuh bantuan" selalu di atas warga yang belum merespons, sesuai dokumen konsep. Di dalam kelompok: skor tertinggi, lalu yang paling lama menunggu, lalu id warga. Status `safe` dan `picked_up` berlaku 24 jam, setelah itu warga kembali `no_response`.
+
+**Kunci Siaga/Awas.** Level diambil dari `GET /api/regions/{id}/alert` untuk RT itu (termasuk kenaikan manual atau simulasi).
+
+| Peminta | Normal/Waspada | Siaga/Awas | RT lain |
+|---|---|---|---|
+| Relawan | `locked: true`, `access: "level_below_siaga"`, hanya `summary` | terbuka | 403 `other_rt` |
+| Ketua RT | terbuka | terbuka | 403 `other_rt` |
+| Admin | hanya jumlah (`admin_counts_only`, plus `rts` per RT) | hanya jumlah | hanya jumlah |
+| Warga, keluarga | 403 `role_not_allowed` | 403 | 403 |
+
+Daftar yang terkunci tetap mengirim `summary` (jumlah warga rentan, yang tidak bisa berjalan sendiri, dan jumlah per status) supaya relawan bisa menyiapkan orang dan alat, tetapi `entries` selalu kosong. Detail satu warga (`GET /api/residents/{id}/status`) memakai aturan yang sama, ditambah warga sendiri dan keluarga yang tautannya disetujui.
+
+**Log akses.** Sebelum identitas dikirim, server menulis satu baris `vulnerable_access_logs` per warga: siapa, perannya, aksi (`list` atau `detail`), level saat itu, dan waktunya. Bila log gagal ditulis, datanya tidak dikirim. Tabel ini hanya bisa ditambah: trigger menolak `UPDATE` dan `DELETE`.
+
+**Klaim ganda.** Dua relawan yang menekan "Saya yang jemput" bersamaan tidak bisa sama-sama berhasil: baris permintaan dikunci (`SELECT ... FOR UPDATE`), dan bila warga belum meminta bantuan, indeks unik "satu permintaan terbuka per warga" menolak baris kedua. Yang kalah mendapat `409 already_claimed`.
+
+**"Saya aman"** menutup permintaan yang masih terbuka (termasuk yang sedang dijemput, sehingga relawan melihat warga itu pindah ke kelompok aman). "Butuh bantuan" saat permintaan masih terbuka tidak membuat permintaan baru.
+
+Contoh daftar terbuka (dipangkas):
+
+```json
+{
+  "region": {"id": 4, "kind": "rt", "name": "RT 002"},
+  "level": "siaga",
+  "locked": false,
+  "access": "volunteer_siaga_or_awas",
+  "summary": {"total": 1, "vulnerable": 1, "cannot_walk_alone": 1, "need_help": 1, "being_picked_up": 0, "picked_up": 0, "safe": 0, "no_response": 0},
+  "entries": [{
+    "rank": 1, "resident_id": 9, "status": "need_help", "requested_at": "2026-12-20T18:15:34Z", "volunteer": null,
+    "full_name": "Mbah Sutinah (Demo)", "phone": "+6280000000012", "category": "elderly",
+    "needs": {"can_walk_alone": false, "lives_alone": true, "single_storey_house": true, "pregnant_or_infant": false},
+    "assistance_note": "Perlu dipapah, pendengaran berkurang", "location": {"lat": -6.2216, "lon": 106.8655},
+    "note": "air masuk rumah", "score": 12,
+    "score_breakdown": [{"code": "needs_help", "label": "Butuh bantuan", "points": 5}, {"code": "cannot_walk_alone", "label": "Tidak bisa berjalan sendiri", "points": 3}]
+  }],
+  "score_rules": [{"code": "needs_help", "label": "Butuh bantuan", "points": 5}]
+}
+```
+
+Status: `need_help`, `being_picked_up`, `picked_up`, `safe`, `no_response`. Kode galat Jemput: `forbidden` (403, dengan `reason`: `other_rt`, `level_below_siaga`, `admin_counts_only`, `not_permitted`, `role_not_allowed`, `claimed_by_other`, `volunteer_without_rt`), `region_not_found` dan `resident_not_found` (404), `invalid_status` dan `invalid_note` (400), `already_claimed`, `not_being_picked_up`, dan `not_in_pickup_list` (409).
+
+Coba dengan data demo: masuk sebagai Relawan Rina (`080000000005`) lalu buka `GET /api/regions/4/pickups`. Saat level Normal daftarnya terkunci; naikkan level lewat baris `alert_levels` bersumber `simulation` (mode simulasi untuk juri menyusul di hari 12) untuk melihatnya terbuka.
 
 ### Server dan client
 
@@ -257,13 +328,13 @@ go vet ./...
 go test ./...
 ```
 
-Tes integrasi database (migrasi up/down/up, constraint, seed, cache prakiraan, level manual, serta akun dan sesi) hanya berjalan bila `TEST_DATABASE_URL` diisi, misalnya `postgres://taktertinggal@localhost:5434/taktertinggal_test?sslmode=disable`. Tiap paket tes membuat database sementara sendiri lalu menghapusnya, jadi penggunanya harus boleh `CREATE DATABASE`. Tes tidak pernah memanggil BMKG sungguhan: klien diuji dengan server `httptest` dan respons asli yang disimpan di `server/internal/bmkg/testdata`.
+Tes integrasi database (migrasi up/down/up, constraint, seed, cache prakiraan, level manual, akun dan sesi, serta daftar jemput, log akses, dan klaim bersamaan) hanya berjalan bila `TEST_DATABASE_URL` diisi, misalnya `postgres://taktertinggal@localhost:5434/taktertinggal_test?sslmode=disable`. Tiap paket tes membuat database sementara sendiri lalu menghapusnya, jadi penggunanya harus boleh `CREATE DATABASE`. Tes tidak pernah memanggil BMKG sungguhan: klien diuji dengan server `httptest` dan respons asli yang disimpan di `server/internal/bmkg/testdata`.
 
 CI menjalankan pemeriksaan yang sama (ditambah `-race`) dengan service PostGIS pada setiap push yang menyentuh `server/`, dan build client pada setiap push yang menyentuh `client/`.
 
 ## Status
 
-Hari 5 dari 16: daftar dan masuk dengan nomor HP, sesi berbasis token, middleware peran, dan aturan akses identitas warga rentan. Sebelumnya: mesin aturan level siaga dan endpoint `GET /api/regions/{id}/alert` (hari 4), pengambil prakiraan BMKG (hari 3), serta skema database dan data demo (hari 2). Berikutnya hari 6: API Jemput (skor prioritas dan kunci akses Siaga/Awas). Rinciannya di [docs/plan.md](docs/plan.md), bagian Jadwal.
+Hari 6 dari 16, **API inti selesai**: API Jemput (skor prioritas, kunci identitas Siaga/Awas, log akses, status "Saya aman / Butuh bantuan", dan klaim "Saya yang jemput"). Sebelumnya: akun dan hak akses per peran (hari 5), mesin aturan level siaga (hari 4), pengambil prakiraan BMKG (hari 3), serta skema database dan data demo (hari 2). Berikutnya hari 7: fondasi client dan akun. Rinciannya di [docs/plan.md](docs/plan.md), bagian Jadwal.
 
 ## Sumber data
 
