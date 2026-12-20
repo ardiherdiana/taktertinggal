@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"taktertinggal/server/internal/auth"
 	"taktertinggal/server/internal/config"
 )
 
@@ -24,6 +25,7 @@ type Deps struct {
 	DB        Pinger
 	Forecasts ForecastReader
 	Alerts    AlertReader
+	Auth      Authenticator
 }
 
 func NewRouter(cfg config.Config, deps Deps) http.Handler {
@@ -38,6 +40,17 @@ func NewRouter(cfg config.Config, deps Deps) http.Handler {
 		r.Get("/health", health(cfg, deps.DB))
 		r.Get("/regions/{id}/forecast", regionForecast(deps.Forecasts, time.Now))
 		r.Get("/regions/{id}/alert", regionAlert(deps.Alerts, time.Now))
+
+		// Akun. Prakiraan dan level di atas sengaja terbuka (data publik
+		// BMKG, dipakai juga di halaman depan); data pribadi wajib masuk.
+		r.Post("/auth/register", register(deps.Auth))
+		r.Post("/auth/login", login(deps.Auth))
+		r.Group(func(r chi.Router) {
+			r.Use(requireAuth(deps.Auth))
+			r.Post("/auth/logout", logout(deps.Auth))
+			r.Get("/me", me)
+			r.With(requireRole(auth.RoleAdmin, auth.RoleRTHead)).Post("/users", createUser(deps.Auth))
+		})
 	})
 
 	return r
