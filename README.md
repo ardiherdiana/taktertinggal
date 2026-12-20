@@ -46,7 +46,8 @@ taktertinggal/
 │   ├── cmd/seed/       pengisi data demo Kampung Melayu
 │   └── internal/       config, db (koneksi + migrasi), seed, httpapi, password,
 │                       bmkg (klien API), forecast (cache + penjadwal BMKG),
-│                       alert (mesin aturan level siaga dan tugas keluarga)
+│                       alert (mesin aturan level siaga dan tugas keluarga),
+│                       auth (akun, sesi, dan hak akses per peran)
 ├── client/         aplikasi warga, RT, relawan, dan admin (React + Vite)
 ├── docs/           rencana proyek dan jadwal
 ├── .github/        CI dan panduan kontribusi
@@ -102,7 +103,7 @@ go run ./cmd/seed -reset   # kosongkan semua data lalu isi ulang (ditolak bila A
 
 Data demo berisi Kelurahan Kampung Melayu (`adm4` 31.75.03.1001) dengan 3 RW dan 7 RT, 4 titik kumpul dengan koordinat dari OpenStreetMap, 5 rumah tangga beserta checklist tas siaga, dan akun contoh untuk setiap peran. Semua orang dan nomor HP **rekaan**: nomor berawalan +62 800 bukan nomor seluler. Tingkat rawan per RT juga contoh, bukan data resmi.
 
-Semua akun demo memakai kata sandi **`demo1234`** (khusus demo, jangan dipakai untuk akun sungguhan).
+Semua akun demo memakai kata sandi **`demo1234`**. Kata sandi ini sengaja ditulis terbuka supaya juri bisa mencoba setiap peran: semua akun dan datanya rekaan, jadi jangan dipakai untuk akun sungguhan.
 
 | Peran | Nama | Nomor HP |
 |---|---|---|
@@ -201,6 +202,37 @@ Baca hasilnya lewat `GET /api/regions/{id}/alert` (RT dan RW memakai tingkat raw
 
 `level` adalah level yang berlaku (sudah termasuk kenaikan manual), `computed_level` hasil aturan saja. `days` berisi perkiraan level per hari WIB tanpa kenaikan manual. Kode alasan: `rainfall_matrix`, `no_forecast`, `thunderstorm`, `landslide_saturation`, `manual_raise`. Key tugas stabil (misalnya `siaga_go_bag_by_door`) supaya status centang di HP tetap cocok.
 
+### Akun dan hak akses
+
+Semua pengguna, termasuk keluarga, wajib masuk dengan nomor HP dan kata sandi. Nomor HP boleh ditulis `0812...`, `62812...`, atau `+62812...` (spasi dan tanda hubung diabaikan) dan disimpan sebagai `+62...`; hanya nomor seluler Indonesia yang diterima. Kata sandi 8–72 karakter, di-hash dengan bcrypt cost 12.
+
+| Endpoint | Siapa | Keterangan |
+|---|---|---|
+| `POST /api/auth/register` | publik | Warga (`role` `resident`, wajib `rt_id`) atau keluarga (`family`, `rt_id` opsional) mendaftar sendiri dan langsung mendapat sesi |
+| `POST /api/auth/login` | publik | `{"phone": "080000000010", "password": "demo1234"}` → token sesi |
+| `POST /api/auth/logout` | sudah masuk | Menghapus sesi token yang dipakai |
+| `GET /api/me` | sudah masuk | Akun yang sedang masuk |
+| `POST /api/users` | admin, ketua RT | Admin membuat akun ketua RT, relawan, warga, atau keluarga; ketua RT hanya membuat relawan di RT-nya |
+
+Contoh respons masuk:
+
+```json
+{
+  "token": "<43 karakter acak>",
+  "token_type": "Bearer",
+  "expires_at": "2026-12-28T01:00:00Z",
+  "user": {"id": 7, "phone": "+6280000000010", "full_name": "Pak Budi (Demo)", "role": "resident", "rt_id": 3, "household_id": 1}
+}
+```
+
+Kirim token di header `Authorization: Bearer <token>`. Database hanya menyimpan hash SHA-256 token. Sesi diperpanjang setiap kali dipakai sampai 7 hari sejak pemakaian terakhir, dan paling lama 30 hari sejak masuk. Setelah 10 percobaan gagal untuk satu nomor dalam 15 menit, server membalas `429` dengan header `Retry-After`. Nomor yang tidak terdaftar dan kata sandi yang salah sama-sama dibalas `invalid_credentials`.
+
+Kode galat akun: `invalid_phone`, `invalid_password`, `invalid_name`, `invalid_role`, `invalid_rt`, `phone_taken` (409), `invalid_credentials` (401), `unauthorized` (401, tanpa token), `invalid_token` (401, token salah atau kedaluwarsa), `account_disabled` (403), `forbidden` (403, peran tidak boleh), `too_many_attempts` (429).
+
+Prakiraan dan level siaga (`/api/regions/{id}/forecast` dan `/alert`) tetap terbuka karena isinya data publik BMKG dan dipakai di halaman depan. Data pribadi selalu lewat endpoint yang wajib masuk.
+
+Aturan identitas warga rentan (`auth.CanViewVulnerableIdentity`, dipakai API Jemput mulai hari 6): ketua RT boleh melihat warga rentan di RT-nya kapan saja untuk verifikasi, relawan hanya di RT tugasnya saat level Siaga atau Awas, keluarga hanya bila tautannya sudah disetujui warga, dan admin kelurahan hanya melihat jumlah. Setiap akses selain membuka data sendiri wajib dicatat di `vulnerable_access_logs`.
+
 ### Server dan client
 
 ```bash
@@ -225,13 +257,13 @@ go vet ./...
 go test ./...
 ```
 
-Tes integrasi database (migrasi up/down/up, constraint, seed, cache prakiraan, dan level manual) hanya berjalan bila `TEST_DATABASE_URL` diisi, misalnya `postgres://taktertinggal@localhost:5434/taktertinggal_test?sslmode=disable`. Tiap paket tes membuat database sementara sendiri lalu menghapusnya, jadi penggunanya harus boleh `CREATE DATABASE`. Tes tidak pernah memanggil BMKG sungguhan: klien diuji dengan server `httptest` dan respons asli yang disimpan di `server/internal/bmkg/testdata`.
+Tes integrasi database (migrasi up/down/up, constraint, seed, cache prakiraan, level manual, serta akun dan sesi) hanya berjalan bila `TEST_DATABASE_URL` diisi, misalnya `postgres://taktertinggal@localhost:5434/taktertinggal_test?sslmode=disable`. Tiap paket tes membuat database sementara sendiri lalu menghapusnya, jadi penggunanya harus boleh `CREATE DATABASE`. Tes tidak pernah memanggil BMKG sungguhan: klien diuji dengan server `httptest` dan respons asli yang disimpan di `server/internal/bmkg/testdata`.
 
 CI menjalankan pemeriksaan yang sama (ditambah `-race`) dengan service PostGIS pada setiap push yang menyentuh `server/`, dan build client pada setiap push yang menyentuh `client/`.
 
 ## Status
 
-Hari 4 dari 16: mesin aturan level siaga (matriks hujan × rawan, hujan petir, tanah jenuh, kenaikan manual), perkiraan curah hujan dari kode cuaca BMKG, tugas keluarga per level, dan endpoint `GET /api/regions/{id}/alert`. Sebelumnya: pengambil prakiraan BMKG (hari 3) serta skema database dan data demo (hari 2). Berikutnya hari 5: akun dan hak akses per peran. Rinciannya di [docs/plan.md](docs/plan.md), bagian Jadwal.
+Hari 5 dari 16: daftar dan masuk dengan nomor HP, sesi berbasis token, middleware peran, dan aturan akses identitas warga rentan. Sebelumnya: mesin aturan level siaga dan endpoint `GET /api/regions/{id}/alert` (hari 4), pengambil prakiraan BMKG (hari 3), serta skema database dan data demo (hari 2). Berikutnya hari 6: API Jemput (skor prioritas dan kunci akses Siaga/Awas). Rinciannya di [docs/plan.md](docs/plan.md), bagian Jadwal.
 
 ## Sumber data
 
