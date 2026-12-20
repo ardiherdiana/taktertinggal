@@ -27,20 +27,27 @@ type regionJSON struct {
 }
 
 type slotJSON struct {
-	Time          string   `json:"time"`
-	RainfallMM    *float64 `json:"rainfall_mm"`
-	WeatherCode   int      `json:"weather_code"`
-	WeatherDesc   string   `json:"weather_desc"`
-	WeatherDescEN string   `json:"weather_desc_en,omitempty"`
-	TemperatureC  *float64 `json:"temperature_c"`
-	HumidityPct   *float64 `json:"humidity_pct"`
-	WindSpeedKmh  *float64 `json:"wind_speed_kmh"`
-	WindFrom      string   `json:"wind_from,omitempty"`
+	Time       string   `json:"time"`
+	RainfallMM *float64 `json:"rainfall_mm"`
+	// RainfallEstimateMM terisi bila tp kosong: perkiraan dari kode cuaca.
+	RainfallEstimateMM *float64 `json:"rainfall_estimate_mm"`
+	WeatherCode        int      `json:"weather_code"`
+	WeatherDesc        string   `json:"weather_desc"`
+	WeatherDescEN      string   `json:"weather_desc_en,omitempty"`
+	TemperatureC       *float64 `json:"temperature_c"`
+	HumidityPct        *float64 `json:"humidity_pct"`
+	WindSpeedKmh       *float64 `json:"wind_speed_kmh"`
+	WindFrom           string   `json:"wind_from,omitempty"`
 }
 
 type rainJSON struct {
-	From              string  `json:"from"`
-	To                string  `json:"to"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	// RainfallMM dipakai mesin aturan: tp bila ada, ditambah perkiraan dari
+	// kode cuaca untuk slot tanpa tp. RainEstimated menandai perkiraan itu.
+	RainfallMM        float64 `json:"rainfall_mm"`
+	RainEstimated     bool    `json:"rain_estimated"`
+	EstimatedSlots    int     `json:"estimated_slots"`
 	TotalRainfallMM   float64 `json:"total_rainfall_mm"`
 	Slots             int     `json:"slots"`
 	SlotsWithRainfall int     `json:"slots_with_rainfall"`
@@ -112,17 +119,7 @@ func toForecastJSON(fc forecast.RegionForecast, now time.Time) forecastJSON {
 	if len(fc.Slots) > 0 {
 		from = fc.Slots[0].Time
 	}
-	rain := forecast.SummarizeRain(fc.Slots, from)
-	out.Next24h = rainJSON{
-		From:              rain.From.Format(time.RFC3339),
-		To:                rain.To.Format(time.RFC3339),
-		TotalRainfallMM:   rain.TotalMM,
-		Slots:             rain.Slots,
-		SlotsWithRainfall: rain.SlotsWithRainfall,
-		RainySlots:        rain.RainySlots,
-		Thunderstorm:      rain.Thunderstorm,
-		Complete:          rain.Complete(),
-	}
+	out.Next24h = toRainJSON(forecast.SummarizeRain(fc.Slots, from))
 
 	for _, s := range fc.Slots {
 		out.Slots = append(out.Slots, toSlotJSON(s))
@@ -130,17 +127,39 @@ func toForecastJSON(fc forecast.RegionForecast, now time.Time) forecastJSON {
 	return out
 }
 
+func toRainJSON(rain forecast.RainSummary) rainJSON {
+	return rainJSON{
+		From:              rain.From.Format(time.RFC3339),
+		To:                rain.To.Format(time.RFC3339),
+		RainfallMM:        rain.RainfallMM(),
+		RainEstimated:     rain.Estimated(),
+		EstimatedSlots:    rain.SlotsEstimated,
+		TotalRainfallMM:   rain.TotalMM,
+		Slots:             rain.Slots,
+		SlotsWithRainfall: rain.SlotsWithRainfall,
+		RainySlots:        rain.RainySlots,
+		Thunderstorm:      rain.Thunderstorm,
+		Complete:          rain.Complete(),
+	}
+}
+
 func toSlotJSON(s bmkg.Slot) slotJSON {
+	var estimate *float64
+	if s.RainfallMM == nil {
+		v := forecast.EstimateMM(s)
+		estimate = &v
+	}
 	return slotJSON{
-		Time:          s.Time.UTC().Format(time.RFC3339),
-		RainfallMM:    s.RainfallMM,
-		WeatherCode:   s.WeatherCode,
-		WeatherDesc:   s.WeatherDesc,
-		WeatherDescEN: s.WeatherDescEN,
-		TemperatureC:  s.TemperatureC,
-		HumidityPct:   s.HumidityPct,
-		WindSpeedKmh:  s.WindSpeedKmh,
-		WindFrom:      s.WindFrom,
+		Time:               s.Time.UTC().Format(time.RFC3339),
+		RainfallMM:         s.RainfallMM,
+		RainfallEstimateMM: estimate,
+		WeatherCode:        s.WeatherCode,
+		WeatherDesc:        s.WeatherDesc,
+		WeatherDescEN:      s.WeatherDescEN,
+		TemperatureC:       s.TemperatureC,
+		HumidityPct:        s.HumidityPct,
+		WindSpeedKmh:       s.WindSpeedKmh,
+		WindFrom:           s.WindFrom,
 	}
 }
 

@@ -18,10 +18,19 @@ import (
 	"time"
 )
 
-// Kode cuaca BMKG untuk hujan petir. Aturan level memakainya sebagai batas
-// bawah Waspada.
+// Kode cuaca BMKG. Tabel resmi ada di https://www.bmkg.go.id/data/prakiraan-cuaca
+// (dicek 21 Des 2026): 0-1 Cerah, 2 Cerah Berawan, 3 Berawan, 4 Berawan
+// Tebal, 10 Udara Kabur, 17 Petir (tanpa hujan), 45 Kabut/Asap, 60 dan 61
+// Hujan Ringan, 63 Hujan Sedang, 65 Hujan Lebat, 95, 96, dan 99 Hujan Petir.
 const (
-	WeatherThunderstorm      = 95
+	WeatherLightRain    = 60
+	WeatherLightRain2   = 61
+	WeatherModerateRain = 63
+	WeatherHeavyRain    = 65
+	// Hujan petir. Aturan level memakainya sebagai batas bawah Waspada.
+	WeatherThunderstorm = 95
+	// 97 tidak ada di tabel BMKG saat ini, tetapi tercantum di dokumentasi
+	// lama dan dokumen konsep, jadi tetap dianggap hujan petir.
 	WeatherThunderstormHeavy = 97
 )
 
@@ -47,9 +56,17 @@ type Slot struct {
 	WindFrom string
 }
 
-// IsThunderstorm bernilai true untuk kode cuaca hujan petir (95/97).
-func (s Slot) IsThunderstorm() bool {
-	return s.WeatherCode == WeatherThunderstorm || s.WeatherCode == WeatherThunderstormHeavy
+// IsThunderstorm bernilai true untuk kode cuaca hujan petir (95, 96, 97, 99).
+// Kode 17 (petir tanpa hujan) tidak termasuk.
+func (s Slot) IsThunderstorm() bool { return IsThunderstormCode(s.WeatherCode) }
+
+// IsThunderstormCode bernilai true untuk kode cuaca hujan petir.
+func IsThunderstormCode(code int) bool {
+	switch code {
+	case WeatherThunderstorm, 96, WeatherThunderstormHeavy, 99:
+		return true
+	}
+	return false
 }
 
 // IsRain bernilai true untuk semua kode cuaca hujan (60 ke atas: hujan

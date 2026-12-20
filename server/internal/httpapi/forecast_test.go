@@ -69,6 +69,9 @@ func TestRegionForecastOK(t *testing.T) {
 		Next24h   struct {
 			From         string  `json:"from"`
 			Total        float64 `json:"total_rainfall_mm"`
+			Rainfall     float64 `json:"rainfall_mm"`
+			Estimated    bool    `json:"rain_estimated"`
+			EstSlots     int     `json:"estimated_slots"`
 			Slots        int     `json:"slots"`
 			WithRainfall int     `json:"slots_with_rainfall"`
 			Thunderstorm bool    `json:"thunderstorm"`
@@ -99,12 +102,22 @@ func TestRegionForecastOK(t *testing.T) {
 		body.Next24h.WithRainfall != 1 || body.Next24h.Total != 12.5 || !body.Next24h.Thunderstorm || body.Next24h.Complete {
 		t.Errorf("next_24h = %+v", body.Next24h)
 	}
+	// Tujuh slot tanpa tp berkode Berawan: perkiraan 0 mm, tetap ditandai.
+	if body.Next24h.Rainfall != 12.5 || !body.Next24h.Estimated || body.Next24h.EstSlots != 7 {
+		t.Errorf("rainfall_mm/rain_estimated = %+v", body.Next24h)
+	}
 	if len(body.Slots) != 9 {
 		t.Fatalf("jumlah slot = %d, ingin 9", len(body.Slots))
 	}
 	s0, s1 := body.Slots[0], body.Slots[1]
 	if v, ok := s0["rainfall_mm"]; !ok || v != nil {
 		t.Errorf("rainfall_mm tanpa tp harus null eksplisit, dapat %v (ada: %v)", v, ok)
+	}
+	if v, ok := s0["rainfall_estimate_mm"]; !ok || v != float64(0) {
+		t.Errorf("rainfall_estimate_mm slot tanpa tp = %v (ada: %v), ingin 0", v, ok)
+	}
+	if v, ok := s1["rainfall_estimate_mm"]; !ok || v != nil {
+		t.Errorf("rainfall_estimate_mm slot dengan tp harus null, dapat %v", v)
 	}
 	if s1["rainfall_mm"] != 12.5 || s1["weather_code"] != float64(95) || s1["wind_from"] != "NW" ||
 		s1["time"] != slots[1].Time.Format(time.RFC3339) {

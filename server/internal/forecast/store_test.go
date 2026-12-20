@@ -203,7 +203,7 @@ func TestSaveSuccessUpsertAndRainfall(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := RainSummary{From: from, To: from.Add(24 * time.Hour), Slots: 8, SlotsWithRainfall: 7,
-		TotalMM: 4, MaxSlotMM: 1, RainySlots: 4, MaxWeatherCode: 60}
+		TotalMM: 4, MaxSlotMM: 1, SlotsEstimated: 1, RainySlots: 4, MaxWeatherCode: 60}
 	if sum != want {
 		t.Errorf("ringkasan kedua = %+v\ningin               %+v", sum, want)
 	}

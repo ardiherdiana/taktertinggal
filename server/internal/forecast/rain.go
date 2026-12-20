@@ -15,7 +15,7 @@ const (
 )
 
 // RainSummary merangkum prakiraan dalam jendela 24 jam [From, To). Mesin
-// aturan level memakai TotalMM bersama tingkat rawan wilayah.
+// aturan level memakai RainfallMM bersama tingkat rawan wilayah.
 type RainSummary struct {
 	From time.Time
 	To   time.Time
@@ -28,9 +28,14 @@ type RainSummary struct {
 	TotalMM float64
 	// MaxSlotMM adalah tp terbesar dalam satu slot.
 	MaxSlotMM float64
+	// SlotsEstimated adalah jumlah slot tanpa tp yang curah hujannya
+	// diperkirakan dari kode cuaca (lihat EstimateMM).
+	SlotsEstimated int
+	// EstimatedMM adalah jumlah perkiraan dari slot-slot tersebut.
+	EstimatedMM float64
 	// RainySlots adalah jumlah slot dengan kode cuaca hujan (60 ke atas).
 	RainySlots int
-	// Thunderstorm bernilai true bila ada slot hujan petir (kode 95/97).
+	// Thunderstorm bernilai true bila ada slot hujan petir (95, 96, 97, 99).
 	Thunderstorm bool
 	// MaxWeatherCode adalah kode cuaca terbesar di jendela.
 	MaxWeatherCode int
@@ -44,6 +49,13 @@ func (r RainSummary) Complete() bool {
 
 // HasRainfall bernilai true bila minimal satu slot punya nilai tp.
 func (r RainSummary) HasRainfall() bool { return r.SlotsWithRainfall > 0 }
+
+// RainfallMM adalah curah hujan 24 jam yang dipakai mesin aturan: tp bila
+// ada, ditambah perkiraan dari kode cuaca untuk slot yang tidak punya tp.
+func (r RainSummary) RainfallMM() float64 { return round1(r.TotalMM + r.EstimatedMM) }
+
+// Estimated bernilai true bila RainfallMM memuat perkiraan dari kode cuaca.
+func (r RainSummary) Estimated() bool { return r.SlotsEstimated > 0 }
 
 // SummarizeRain menjumlahkan prakiraan yang waktunya di dalam
 // [from, from+24 jam). Urutan slot tidak berpengaruh.
@@ -59,6 +71,9 @@ func SummarizeRain(slots []bmkg.Slot, from time.Time) RainSummary {
 			sum.SlotsWithRainfall++
 			sum.TotalMM += *s.RainfallMM
 			sum.MaxSlotMM = max(sum.MaxSlotMM, *s.RainfallMM)
+		} else {
+			sum.SlotsEstimated++
+			sum.EstimatedMM += EstimateMM(s)
 		}
 		if s.IsRain() {
 			sum.RainySlots++
@@ -70,6 +85,9 @@ func SummarizeRain(slots []bmkg.Slot, from time.Time) RainSummary {
 	}
 	// Bulatkan ke 0,1 mm (presisi kolom database) supaya galat pecahan
 	// float tidak menggeser hasil di batas ambang.
-	sum.TotalMM = math.Round(sum.TotalMM*10) / 10
+	sum.TotalMM = round1(sum.TotalMM)
+	sum.EstimatedMM = round1(sum.EstimatedMM)
 	return sum
 }
+
+func round1(v float64) float64 { return math.Round(v*10) / 10 }

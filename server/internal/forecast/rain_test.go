@@ -58,7 +58,7 @@ func TestSummarizeRain(t *testing.T) {
 		{
 			name:  "tp tidak dikirim BMKG",
 			slots: day(first, nil, []int{3, 61, 61, 3, 3, 2, 3, 3}),
-			want:  RainSummary{Slots: 8, RainySlots: 2, MaxWeatherCode: 61},
+			want:  RainSummary{Slots: 8, RainySlots: 2, MaxWeatherCode: 61, SlotsEstimated: 8, EstimatedMM: 2},
 		},
 		{
 			name: "tp sebagian",
@@ -66,7 +66,7 @@ func TestSummarizeRain(t *testing.T) {
 				[]*float64{mm(1), nil, mm(2.5), nil, nil, nil, nil, nil},
 				[]int{61, 61, 61, 3, 3, 3, 3, 97}),
 			want: RainSummary{Slots: 8, SlotsWithRainfall: 2, TotalMM: 3.5, MaxSlotMM: 2.5,
-				RainySlots: 4, Thunderstorm: true, MaxWeatherCode: 97},
+				RainySlots: 4, Thunderstorm: true, MaxWeatherCode: 97, SlotsEstimated: 6, EstimatedMM: 11},
 		},
 		{
 			name:  "jendela belum penuh (ujung prakiraan)",
@@ -101,6 +101,12 @@ func TestSummarizeRain(t *testing.T) {
 			}
 			if got.HasRainfall() != (tt.want.SlotsWithRainfall > 0) {
 				t.Errorf("HasRainfall = %v", got.HasRainfall())
+			}
+			if want := round1(tt.want.TotalMM + tt.want.EstimatedMM); got.RainfallMM() != want {
+				t.Errorf("RainfallMM = %v, ingin %v", got.RainfallMM(), want)
+			}
+			if got.Estimated() != (tt.want.SlotsEstimated > 0) {
+				t.Errorf("Estimated = %v", got.Estimated())
 			}
 		})
 	}
